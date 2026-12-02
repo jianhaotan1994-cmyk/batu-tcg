@@ -44,6 +44,7 @@ input,select{width:100%;font:16px Figtree,sans-serif;padding:10px;border:1px sol
 .item:first-of-type{border-top:0}
 .tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;background:var(--soft);border:1px solid var(--line)}
 .warn{color:var(--red)}
+.line{border-top:1px solid var(--line);padding:12px 0 6px;margin-top:6px}
 .scroll{overflow-x:auto}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 </style>
@@ -88,6 +89,24 @@ function render(){
  document.getElementById('nav').innerHTML=TABS.map(([k,l])=>`<button class="${k===tab?'on':''}" data-tab="${k}">${l}</button>`).join('');
  document.getElementById('app').innerHTML=({dash,stock,sales,costs,set})[tab]();
 }
+const shipNames=()=>[...new Set(S.products.map(p=>p.ship||'Shipment 1'))];
+function byShip(){
+ const names=shipNames();
+ const gen=S.expenses.filter(e=>!e.ship||!names.includes(e.ship)).reduce((a,e)=>a+sgd(e.amt,e.cur),0);
+ const rows=names.map(nm=>{
+  const ps=S.products.filter(p=>(p.ship||'Shipment 1')===nm),ids=ps.map(p=>p.id);
+  const prod=ps.reduce((a,p)=>a+p.boxes*p.costJPY*S.settings.fx,0);
+  const own=S.expenses.filter(e=>e.ship===nm).reduce((a,e)=>a+sgd(e.amt,e.cur),0);
+  const packs=ps.reduce((a,p)=>a+p.boxes*p.packs,0);
+  const sl=S.sales.filter(s=>ids.includes(s.pid));
+  const rev=sl.filter(s=>s.paid).reduce((a,s)=>a+sgd(s.qty*s.price,s.cur),0);
+  const soldP=sl.reduce((a,s)=>{const p=ps.find(x=>x.id===s.pid);return a+s.qty*(s.unit==='box'?p.packs:1)},0);
+  return{nm,prod,own,packs,rev,soldP}});
+ const totProd=rows.reduce((a,r)=>a+r.prod,0);
+ rows.forEach(r=>{r.gen=totProd?gen*r.prod/totProd:gen/(rows.length||1);r.cost=r.prod+r.own+r.gen;r.net=r.rev-r.cost});
+ return rows}
+function shipCard(){const rows=byShip();if(!rows.length)return'';
+ return `<div class="card"><h2>Profit by shipment</h2>`+rows.map(r=>`<div class="item"><div><b>${esc(r.nm)}</b><br><span class="lbl">Cost ${money(r.cost)} · Received ${money(r.rev)} · ${r.soldP} of ${r.packs} packs sold</span></div><b class="${r.net>=0?'pos':'neg'}">${money(r.net)}</b></div>`).join('')+`<p class="lbl">General expenses are split across shipments by product cost.</p></div>`}
 function dash(){
  const c=calc(),pct=c.totalPacks?Math.min(100,c.soldPacks/c.totalPacks*100):0,bePct=c.totalPacks?c.bePacks/c.totalPacks*100:0;
  const toGo=Math.max(c.bePacks-c.soldPacks,0);
@@ -103,11 +122,11 @@ function dash(){
  <div class="card"><h2>Break-even</h2>
  ${c.bePacks?`<p>At an average of <b>${money(c.avgPrice)}</b> per pack, you need to sell <b>${c.bePacks.toLocaleString()}</b> packs (${bePct.toFixed(0)}% of stock) to recover costs. ${toGo?`<b>${toGo.toLocaleString()}</b> packs to go.`:'<b class="pos">You have passed break-even.</b>'}</p>`:`<p class="lbl">Add product costs and selling prices in Stock to see break-even.</p>`}
  <div class="bar"><i style="width:${pct}%"></i></div>
- <span class="lbl">${c.soldPacks.toLocaleString()} of ${c.totalPacks.toLocaleString()} packs sold (${pct.toFixed(0)}%) · ${c.left.toLocaleString()} left</span></div>`}
+ <span class="lbl">${c.soldPacks.toLocaleString()} of ${c.totalPacks.toLocaleString()} packs sold (${pct.toFixed(0)}%) · ${c.left.toLocaleString()} left</span></div>`+shipCard()}
 function stock(){
  const c=calc();
- return S.products.map(p=>{const sp=c.sold[p.id]||0,tot=p.boxes*p.packs;
- return `<div class="card" data-id="${p.id}" data-list="products"><div class="row"><div><label>Product name</label><input data-k="name" value="${esc(p.name)}"></div>
+ const line=p=>{const sp=c.sold[p.id]||0,tot=p.boxes*p.packs;
+ return `<div class="line" data-id="${p.id}" data-list="products"><div class="row"><div><label>Product name</label><input data-k="name" value="${esc(p.name)}"></div>
  <div><label>Game</label><select data-k="game"><option ${p.game==='Pokémon'?'selected':''}>Pokémon</option><option ${p.game==='One Piece'?'selected':''}>One Piece</option><option ${p.game==='Other'?'selected':''}>Other</option></select></div></div>
  <div class="row3"><div><label>Boxes bought</label><input type="number" inputmode="decimal" data-k="boxes" data-num value="${p.boxes}"></div>
  <div><label>Packs per box</label><input type="number" inputmode="decimal" data-k="packs" data-num value="${p.packs}"></div>
@@ -115,8 +134,14 @@ function stock(){
  <div class="row"><div><label>Sell price per pack (SGD)</label><input type="number" inputmode="decimal" step="0.01" data-k="pricePack" data-num value="${p.pricePack}"></div>
  <div><label>Sell price per box (SGD)</label><input type="number" inputmode="decimal" step="0.01" data-k="priceBox" data-num value="${p.priceBox}"></div></div>
  <p class="lbl">Sold ${sp} of ${tot} packs · <b>${tot-sp} left</b> · cost ${money(p.boxes*p.costJPY*S.settings.fx)}</p>
- <button class="btn alt sm" data-del="products" data-id="${p.id}">Delete product</button></div>`}).join('')+
- `<button class="btn" data-addprod>Add product</button>`}
+ <button class="btn alt sm" data-del="products" data-id="${p.id}">Delete product</button></div>`};
+ const ships=[...new Set(S.products.map(p=>p.ship||'Shipment 1'))];
+ return ships.map(sh=>{const ps=S.products.filter(p=>(p.ship||'Shipment 1')===sh);
+ const bx=ps.reduce((a,p)=>a+p.boxes,0),pk=ps.reduce((a,p)=>a+p.boxes*p.packs,0),jp=ps.reduce((a,p)=>a+p.boxes*p.costJPY,0);
+ return `<div class="card"><label>Shipment name</label><input data-rename="${esc(sh)}" value="${esc(sh)}">
+ <p class="lbl">${ps.length} products · ${bx} boxes · ${pk} packs · ¥${jp.toLocaleString()} (${money(jp*S.settings.fx)})</p>${ps.map(line).join('')}
+ <button class="btn" data-addprod="${esc(sh)}">Add product to this shipment</button></div>`}).join('')+
+ `<div class="card"><h2>New shipment</h2><input id="newship" placeholder="e.g. Dec 2026 shipment"><button class="btn alt" data-newship>Start new shipment</button></div>`}
 function sales(){
  const opts=S.products.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
  const rows=[...S.sales].sort((a,b)=>b.date.localeCompare(a.date)).map(s=>{const p=S.products.find(x=>x.id===s.pid);
@@ -134,10 +159,11 @@ function sales(){
  <div class="card"><h2>Sales history</h2>${rows||'<p class="lbl">No sales yet. Record your first sale above.</p>'}</div>`:'<div class="card">Add a product in Stock first.</div>'}
 function costs(){
  const c=calc();
- const rows=S.expenses.map(e=>`<div class="item"><div><b>${esc(e.label)}</b><br><span class="lbl">${e.date} · ${e.cur} ${e.amt}</span></div>
+ const rows=S.expenses.map(e=>`<div class="item"><div><b>${esc(e.label)}</b><br><span class="lbl">${e.date} · ${e.cur} ${e.amt} · ${esc(e.ship||'General')}</span></div>
  <div style="text-align:right"><b>${money(sgd(e.amt,e.cur))}</b><br><button class="btn alt sm" data-del="expenses" data-id="${e.id}">Delete</button></div></div>`).join('');
  return `<div class="card"><div class="grid"><div class="stat"><span>Product cost (JPY converted)</span><b>${money(c.prodCost)}</b></div><div class="stat"><span>Other expenses</span><b>${money(c.exp)}</b></div></div></div>
  <div class="card"><h2>Add expense</h2><form onsubmit="return false"><label>What for (shipping, GST, packaging…)</label><input id="e_label">
+ <label>Which shipment</label><select id="e_ship"><option value="">General (split across all shipments)</option>${shipNames().map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
  <div class="row3"><div><label>Amount</label><input id="e_amt" type="number" inputmode="decimal" step="0.01"></div>
  <div><label>Currency</label><select id="e_cur"><option>SGD</option><option>MYR</option><option>JPY</option></select></div>
  <div><label>Date</label><input id="e_date" type="date" value="${today()}"></div></div>
@@ -156,11 +182,12 @@ function dl(name,text,type){const a=document.createElement('a');a.href='data:'+t
 document.addEventListener('click',e=>{const t=e.target;
  if(t.dataset.tab){tab=t.dataset.tab;render()}
  else if(t.dataset.del){if(confirm('Delete this entry?')){S[t.dataset.del]=S[t.dataset.del].filter(x=>x.id!==t.dataset.id);save();render()}}
- else if('addprod' in t.dataset){S.products.push({id:uid(),name:'New product',game:'Pokémon',boxes:0,packs:30,costJPY:0,pricePack:0,priceBox:0});save();render()}
+ else if('addprod' in t.dataset){S.products.push({id:uid(),ship:t.dataset.addprod||'Shipment 1',name:'New product',game:'Pokémon',boxes:0,packs:30,costJPY:0,pricePack:0,priceBox:0});save();render()}
+ else if('newship' in t.dataset){const nm=v('newship').trim()||'New shipment';S.products.push({id:uid(),ship:nm,name:'New product',game:'Pokémon',boxes:0,packs:30,costJPY:0,pricePack:0,priceBox:0});save();render()}
  else if('addsale' in t.dataset){const q=n(v('s_qty')),pr=n(v('s_price'));if(!q||!pr){alert('Enter a quantity and a price per unit.');return}
   S.sales.push({id:uid(),pid:v('s_pid'),unit:v('s_unit'),qty:q,price:pr,cur:v('s_cur'),date:v('s_date')||today(),paid:document.getElementById('s_paid').checked});save();render()}
  else if('addexp' in t.dataset){const a=n(v('e_amt'));if(!a){alert('Enter an amount.');return}
-  S.expenses.push({id:uid(),label:v('e_label')||'Expense',amt:a,cur:v('e_cur'),date:v('e_date')||today()});save();render()}
+  S.expenses.push({id:uid(),label:v('e_label')||'Expense',amt:a,cur:v('e_cur'),ship:v('e_ship'),date:v('e_date')||today()});save();render()}
  else if(t.dataset.export==='json')dl('batu-tcg-backup.json',JSON.stringify(S),'application/json');
  else if(t.dataset.export==='csv'){const h='date,product,unit,qty,price,currency,paid,sgd_total\n';
   dl('batu-tcg-sales.csv',h+S.sales.map(s=>{const p=S.products.find(x=>x.id===s.pid);return [s.date,'"'+(p?p.name:'').replace(/"/g,'""')+'"',s.unit,s.qty,s.price,s.cur,s.paid,sgd(s.qty*s.price,s.cur).toFixed(2)].join(',')}).join('\n'),'text/csv')}
@@ -168,6 +195,7 @@ document.addEventListener('click',e=>{const t=e.target;
 const v=id=>document.getElementById(id).value;
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.k){const box=t.closest('[data-id]'),o=S[box.dataset.list].find(x=>x.id===box.dataset.id);o[t.dataset.k]='num' in t.dataset?n(t.value):t.value;save();render()}
+ else if('rename' in t.dataset){const nm=t.value.trim()||'Shipment 1';S.products.forEach(p=>{if((p.ship||'Shipment 1')===t.dataset.rename)p.ship=nm});S.expenses.forEach(e=>{if(e.ship===t.dataset.rename)e.ship=nm});save();render()}
  else if(t.dataset.set){S.settings[t.dataset.set]='str' in t.dataset?t.value:n(t.value);save();render()}
  else if(t.id==='restore'){const f=t.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.products&&d.sales&&d.settings){S=d;save();render();alert('Backup restored.')}else alert('This file is not a Batu TCG backup.')}catch(x){alert('Could not read this file.')}};r.readAsText(f)}
 });
