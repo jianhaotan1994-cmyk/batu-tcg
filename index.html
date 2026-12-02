@@ -45,6 +45,11 @@ input,select{width:100%;font:16px Figtree,sans-serif;padding:10px;border:1px sol
 .tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;background:var(--soft);border:1px solid var(--line)}
 .warn{color:var(--red)}
 .line{border-top:1px solid var(--line);padding:12px 0 6px;margin-top:6px}
+.gh{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;background:none;border:0;color:var(--ink);font:inherit;text-align:left;padding:2px 0;cursor:pointer}
+.gh b{font:700 17px "Bricolage Grotesque",sans-serif;display:block}
+.gh .chev{font-size:18px;color:var(--mute);transition:transform .15s}
+.gh[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.gbody{margin-top:8px}
 .scroll{overflow-x:auto}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 </style>
@@ -54,7 +59,10 @@ input,select{width:100%;font:16px Figtree,sans-serif;padding:10px;border:1px sol
 <div class="stripe"></div>
 <nav id="nav"></nav>
 <main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
+// Paste your Supabase Project URL and anon public key between the quotes:
+const SB_URL='',SB_KEY='';
 const KEY='batu-tcg-v1';
 const TABS=[['dash','Dashboard'],['stock','Stock'],['sales','Sales'],['costs','Costs'],['set','Settings']];
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -63,7 +71,8 @@ let S=load(),tab='dash';
 function def(){return{settings:{fx:0.0085,myr:3.3,share:10,mode:'profit',partner:'Partner'},
 products:[{id:uid(),name:'TCG shipment (edit me)',game:'Pokémon',boxes:23,packs:30,costJPY:0,pricePack:0,priceBox:0}],sales:[],expenses:[]}}
 function load(){try{const r=localStorage.getItem(KEY);if(r)return JSON.parse(r)}catch(e){}return def()}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function save(){S.updated=Date.now();saveLocal();schedulePush()}
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const n=v=>parseFloat(v)||0;
 const sgd=(a,c)=>c==='MYR'?a/S.settings.myr:c==='JPY'?a*S.settings.fx:a;
@@ -81,7 +90,7 @@ function calc(){
  const net=rev-cost;
  const share=S.settings.mode==='profit'?Math.max(net,0)*S.settings.share/100:rev*S.settings.share/100;
  const perPack=totalPacks?cost/totalPacks:0;
- const listAvg=totalPacks?S.products.reduce((a,p)=>a+p.boxes*p.packs*p.pricePack,0)/totalPacks:0;
+ const listAvg=totalPacks?S.products.reduce((a,p)=>a+p.boxes*p.packs*p.pricePack/S.settings.myr,0)/totalPacks:0;
  const avgPrice=soldPacks?revAll/soldPacks:listAvg;
  const bePacks=avgPrice?Math.ceil(cost/avgPrice):0;
  return{prodCost,exp,cost,totalPacks,sold,soldPacks,revAll,rev,net,share,mine:net-share,perPack,avgPrice,bePacks,left:totalPacks-soldPacks,unsoldVal:(totalPacks-soldPacks)*perPack}}
@@ -90,6 +99,16 @@ function render(){
  document.getElementById('app').innerHTML=({dash,stock,sales,costs,set})[tab]();
 }
 const shipNames=()=>[...new Set(S.products.map(p=>p.ship||'Shipment 1'))];
+const shipOf=s=>{const p=S.products.find(x=>x.id===s.pid);return p?(p.ship||'Shipment 1'):(s.ship||'Deleted products')};
+let saleShip='',salePid='';
+const prodOpts=sh=>S.products.filter(p=>(p.ship||'Shipment 1')===sh).map(p=>`<option value="${p.id}"${p.id===salePid?' selected':''}>${esc(p.name)}</option>`).join('');
+const prodGroups=()=>shipNames().map(sh=>`<optgroup label="${esc(sh)}">${S.products.filter(p=>(p.ship||'Shipment 1')===sh).map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</optgroup>`).join('');
+const saleRow=()=>`<div class="srow line"><label>Product</label><select class="sp_pid">${prodGroups()}</select><div class="row3"><div><label>Sold as</label><select class="sp_unit"><option value="pack">Pack</option><option value="box">Box</option></select></div><div><label>Quantity</label><input class="sp_qty" type="number" inputmode="numeric" value="1" min="1"></div><div><label>Price per unit</label><input class="sp_price" type="number" inputmode="decimal" step="0.01"></div></div><button type="button" class="btn alt sm" data-delrow>Remove this product</button></div>`;
+const UIKEY='batu-tcg-ui';
+let UI=(()=>{try{return JSON.parse(localStorage.getItem(UIKEY))||{}}catch(e){return{}}})();
+const isOpen=(key,i)=>key in UI?UI[key]:i===0;
+function group(key,i,title,sub,right,body){const o=isOpen(key,i);
+ return `<div class="card"><button class="gh" data-toggle="${esc(key)}" data-i="${i}" aria-expanded="${o}"><span><b>${esc(title)}</b><span class="lbl">${sub}</span></span><span style="display:flex;align-items:center;gap:10px">${right||''}<span class="chev">▸</span></span></button>${o?`<div class="gbody">${body}</div>`:''}</div>`}
 function byShip(){
  const names=shipNames();
  const gen=S.expenses.filter(e=>!e.ship||!names.includes(e.ship)).reduce((a,e)=>a+sgd(e.amt,e.cur),0);
@@ -131,75 +150,139 @@ function stock(){
  <div class="row3"><div><label>Boxes bought</label><input type="number" inputmode="decimal" data-k="boxes" data-num value="${p.boxes}"></div>
  <div><label>Packs per box</label><input type="number" inputmode="decimal" data-k="packs" data-num value="${p.packs}"></div>
  <div><label>Cost per box (JPY)</label><input type="number" inputmode="decimal" data-k="costJPY" data-num value="${p.costJPY}"></div></div>
- <div class="row"><div><label>Sell price per pack (SGD)</label><input type="number" inputmode="decimal" step="0.01" data-k="pricePack" data-num value="${p.pricePack}"></div>
- <div><label>Sell price per box (SGD)</label><input type="number" inputmode="decimal" step="0.01" data-k="priceBox" data-num value="${p.priceBox}"></div></div>
+ <div class="row"><div><label>Sell price per pack (RM)</label><input type="number" inputmode="decimal" step="0.01" data-k="pricePack" data-num value="${p.pricePack}"></div>
+ <div><label>Sell price per box (RM)</label><input type="number" inputmode="decimal" step="0.01" data-k="priceBox" data-num value="${p.priceBox}"></div></div>
  <p class="lbl">Sold ${sp} of ${tot} packs · <b>${tot-sp} left</b> · cost ${money(p.boxes*p.costJPY*S.settings.fx)}</p>
  <button class="btn alt sm" data-del="products" data-id="${p.id}">Delete product</button></div>`};
- const ships=[...new Set(S.products.map(p=>p.ship||'Shipment 1'))];
- return ships.map(sh=>{const ps=S.products.filter(p=>(p.ship||'Shipment 1')===sh);
+ const ships=shipNames();
+ const body=(sh,ps)=>`<label>Shipment name</label><input data-rename="${esc(sh)}" value="${esc(sh)}">
+ <button class="btn" data-addprod="${esc(sh)}">Add product to this shipment</button>${ps.map(line).join('')}`;
+ return `<div class="card"><h2>New shipment</h2><input id="newship" placeholder="e.g. Dec 2026 shipment"><button class="btn alt" data-newship>Start new shipment</button></div>`+
+ ships.map((sh,i)=>{const ps=S.products.filter(p=>(p.ship||'Shipment 1')===sh);
  const bx=ps.reduce((a,p)=>a+p.boxes,0),pk=ps.reduce((a,p)=>a+p.boxes*p.packs,0),jp=ps.reduce((a,p)=>a+p.boxes*p.costJPY,0);
- return `<div class="card"><label>Shipment name</label><input data-rename="${esc(sh)}" value="${esc(sh)}">
- <p class="lbl">${ps.length} products · ${bx} boxes · ${pk} packs · ¥${jp.toLocaleString()} (${money(jp*S.settings.fx)})</p>${ps.map(line).join('')}
- <button class="btn" data-addprod="${esc(sh)}">Add product to this shipment</button></div>`}).join('')+
- `<div class="card"><h2>New shipment</h2><input id="newship" placeholder="e.g. Dec 2026 shipment"><button class="btn alt" data-newship>Start new shipment</button></div>`}
+ return group('stock|'+sh,i,sh,`${ps.length} products · ${bx} boxes · ${pk} packs · ¥${jp.toLocaleString()} (${money(jp*S.settings.fx)})`,'',body(sh,ps))}).join('')}
 function sales(){
- const opts=S.products.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
- const rows=[...S.sales].sort((a,b)=>b.date.localeCompare(a.date)).map(s=>{const p=S.products.find(x=>x.id===s.pid);
- return `<div class="item"><div><b>${esc(p?p.name:'Deleted product')}</b><br><span class="lbl">${s.date} · ${s.qty} ${s.unit}${s.qty>1?'s':''} × ${s.cur} ${s.price} · ${s.paid?'Paid':'<span class="warn">Not paid yet</span>'}</span></div>
- <div style="text-align:right"><b>${money(sgd(s.qty*s.price,s.cur))}</b><br><button class="btn alt sm" data-del="sales" data-id="${s.id}">Delete</button></div></div>`}).join('');
+ const names=shipNames();
+ if(!names.includes(saleShip))saleShip=names[0]||'';
+ const sorted=[...S.sales].sort((a,b)=>(b.ts||0)-(a.ts||0)||b.date.localeCompare(a.date));
+ const rowHtml=s=>{const p=S.products.find(x=>x.id===s.pid);
+ return `<div class="item"><div><b>${esc(p?p.name:'Deleted product')}</b><br><span class="lbl">${s.date} · ${s.qty} ${s.unit}${s.qty>1?'s':''} × ${s.cur} ${s.price} · ${s.paid?'Paid':'<span class="warn">Not paid yet</span>'}${s.oid?` · <span class="tag">Order of ${S.sales.filter(x=>x.oid===s.oid).length} items</span>`:''}</span></div>
+ <div style="text-align:right"><b>${money(sgd(s.qty*s.price,s.cur))}</b><br><button class="btn alt sm" data-del="sales" data-id="${s.id}">Delete</button></div></div>`};
+ const buckets=names.map(sh=>[sh,sorted.filter(s=>shipOf(s)===sh),'sales|'+sh]);
+ const other=sorted.filter(s=>!names.includes(shipOf(s)));
+ if(other.length)buckets.push(['Other sales (product deleted)',other,'sales|__other']);
+ const groups=buckets.map(([title,list,key],i)=>{const tot=list.filter(s=>s.paid).reduce((a,s)=>a+sgd(s.qty*s.price,s.cur),0);
+ return group(key,i,title,`${list.length} sales · Received ${money(tot)}`,'',list.map(rowHtml).join('')||'<p class="lbl">No sales for this shipment yet.</p>')}).join('');
  return S.products.length?`<div class="card"><h2>Record a sale</h2><form id="saleForm" onsubmit="return false">
- <label>Product</label><select id="s_pid">${opts}</select>
- <div class="row3"><div><label>Sold as</label><select id="s_unit"><option value="pack">Pack</option><option value="box">Box</option></select></div>
- <div><label>Quantity</label><input id="s_qty" type="number" inputmode="numeric" value="1" min="1"></div>
- <div><label>Currency</label><select id="s_cur"><option>SGD</option><option>MYR</option></select></div></div>
- <div class="row"><div><label>Price per unit</label><input id="s_price" type="number" inputmode="decimal" step="0.01"></div>
+ <div id="srows">${saleRow()}</div>
+ <button type="button" class="btn alt sm" data-addrow style="margin-top:10px">Add another product</button>
+ <div class="row"><div><label>Prices are in</label><select id="s_cur"><option>MYR</option><option>SGD</option></select></div>
  <div><label>Date</label><input id="s_date" type="date" value="${today()}"></div></div>
  <label><input id="s_paid" type="checkbox" checked style="width:auto"> Payment received</label>
- <button class="btn" data-addsale>Save sale</button></form></div>
- <div class="card"><h2>Sales history</h2>${rows||'<p class="lbl">No sales yet. Record your first sale above.</p>'}</div>`:'<div class="card">Add a product in Stock first.</div>'}
+ <button class="btn" data-addsale>Save sale</button></form></div>`+groups:'<div class="card">Add a product in Stock first.</div>'}
 function costs(){
- const c=calc();
- const rows=S.expenses.map(e=>`<div class="item"><div><b>${esc(e.label)}</b><br><span class="lbl">${e.date} · ${e.cur} ${e.amt} · ${esc(e.ship||'General')}</span></div>
- <div style="text-align:right"><b>${money(sgd(e.amt,e.cur))}</b><br><button class="btn alt sm" data-del="expenses" data-id="${e.id}">Delete</button></div></div>`).join('');
+ const c=calc(),names=shipNames();
+ const sorted=[...S.expenses].sort((a,b)=>(b.ts||0)-(a.ts||0)||b.date.localeCompare(a.date));
+ const rowHtml=e=>`<div class="item"><div><b>${esc(e.label)}</b><br><span class="lbl">${e.date} · ${e.cur} ${e.amt}</span></div>
+ <div style="text-align:right"><b>${money(sgd(e.amt,e.cur))}</b><br><button class="btn alt sm" data-del="expenses" data-id="${e.id}">Delete</button></div></div>`;
+ const buckets=[['General (split across all shipments)',sorted.filter(e=>!e.ship||!names.includes(e.ship)),'costs|__general'],...names.map(sh=>[sh,sorted.filter(e=>e.ship===sh),'costs|'+sh])];
+ const groups=buckets.map(([title,list,key],i)=>{const tot=list.reduce((a,e)=>a+sgd(e.amt,e.cur),0);
+ return group(key,i,title,`${list.length} expenses · ${money(tot)}`,'',list.map(rowHtml).join('')||'<p class="lbl">No expenses yet.</p>')}).join('');
  return `<div class="card"><div class="grid"><div class="stat"><span>Product cost (JPY converted)</span><b>${money(c.prodCost)}</b></div><div class="stat"><span>Other expenses</span><b>${money(c.exp)}</b></div></div></div>
  <div class="card"><h2>Add expense</h2><form onsubmit="return false"><label>What for (shipping, GST, packaging…)</label><input id="e_label">
- <label>Which shipment</label><select id="e_ship"><option value="">General (split across all shipments)</option>${shipNames().map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
+ <label>Which shipment</label><select id="e_ship"><option value="">General (split across all shipments)</option>${names.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select>
  <div class="row3"><div><label>Amount</label><input id="e_amt" type="number" inputmode="decimal" step="0.01"></div>
  <div><label>Currency</label><select id="e_cur"><option>SGD</option><option>MYR</option><option>JPY</option></select></div>
  <div><label>Date</label><input id="e_date" type="date" value="${today()}"></div></div>
- <button class="btn" data-addexp>Save expense</button></form></div>
- <div class="card"><h2>Expenses</h2>${rows||'<p class="lbl">No expenses yet.</p>'}</div>`}
+ <button class="btn" data-addexp>Save expense</button></form></div>`+groups}
 function set(){const s=S.settings;
  return `<div class="card"><h2>Rates and sharing</h2>
  <label>SGD per 1 JPY (update when you pay your supplier)</label><input type="number" step="0.0001" data-set="fx" value="${s.fx}">
  <label>MYR per 1 SGD</label><input type="number" step="0.01" data-set="myr" value="${s.myr}">
  <div class="row"><div><label>Partner name</label><input data-set="partner" data-str value="${esc(s.partner)}"></div><div><label>Partner share (%)</label><input type="number" step="0.5" data-set="share" value="${s.share}"></div></div>
  <label>Share is calculated on</label><select data-set="mode" data-str><option value="profit" ${s.mode==='profit'?'selected':''}>Net profit</option><option value="revenue" ${s.mode==='revenue'?'selected':''}>Revenue</option></select></div>
+ ${cloudCard()}
  <div class="card"><h2>Backup and export</h2><p class="lbl">Records are saved in this browser only. Export a backup regularly, and use it to move data to another device.</p>
  <button class="btn alt" data-export="json">Download backup</button> <button class="btn alt" data-export="csv">Export sales (CSV)</button>
  <label>Restore from backup</label><input type="file" accept=".json" id="restore"></div>`}
 function dl(name,text,type){const a=document.createElement('a');a.href='data:'+type+';charset=utf-8,'+encodeURIComponent(text);a.download=name;document.body.appendChild(a);a.click();a.remove()}
 document.addEventListener('click',e=>{const t=e.target;
+ const tg=t.closest?t.closest('[data-toggle]'):null;
+ if(tg){const k=tg.dataset.toggle;UI[k]=!isOpen(k,+tg.dataset.i);try{localStorage.setItem(UIKEY,JSON.stringify(UI))}catch(x){}render();return}
  if(t.dataset.tab){tab=t.dataset.tab;render()}
  else if(t.dataset.del){if(confirm('Delete this entry?')){S[t.dataset.del]=S[t.dataset.del].filter(x=>x.id!==t.dataset.id);save();render()}}
- else if('addprod' in t.dataset){S.products.push({id:uid(),ship:t.dataset.addprod||'Shipment 1',name:'New product',game:'Pokémon',boxes:0,packs:30,costJPY:0,pricePack:0,priceBox:0});save();render()}
- else if('newship' in t.dataset){const nm=v('newship').trim()||'New shipment';S.products.push({id:uid(),ship:nm,name:'New product',game:'Pokémon',boxes:0,packs:30,costJPY:0,pricePack:0,priceBox:0});save();render()}
- else if('addsale' in t.dataset){const q=n(v('s_qty')),pr=n(v('s_price'));if(!q||!pr){alert('Enter a quantity and a price per unit.');return}
-  S.sales.push({id:uid(),pid:v('s_pid'),unit:v('s_unit'),qty:q,price:pr,cur:v('s_cur'),date:v('s_date')||today(),paid:document.getElementById('s_paid').checked});save();render()}
+ else if('addprod' in t.dataset){const sh0=t.dataset.addprod||'Shipment 1',i0=S.products.findIndex(p=>(p.ship||'Shipment 1')===sh0);S.products.splice(i0<0?0:i0,0,{id:uid(),ship:sh0,name:'New product',game:'Pokémon',boxes:0,packs:30,costJPY:0,pricePack:0,priceBox:0});save();render()}
+ else if('newship' in t.dataset){const nm=v('newship').trim()||'New shipment';S.products.unshift({id:uid(),ship:nm,name:'New product',game:'Pokémon',boxes:0,packs:30,costJPY:0,pricePack:0,priceBox:0});save();render()}
+ else if('addsale' in t.dataset){const items=[];
+  for(const r of document.querySelectorAll('.srow')){const pid=r.querySelector('.sp_pid').value,pp=S.products.find(x=>x.id===pid),q=n(r.querySelector('.sp_qty').value),pr=n(r.querySelector('.sp_price').value);
+   if(!pp){alert('Choose a product for every line.');return}if(!q||!pr){alert('Enter a quantity and a price for every product.');return}
+   items.push({pp,unit:r.querySelector('.sp_unit').value,q,pr})}
+  if(!items.length)return;
+  const oid=uid(),ts=Date.now(),cur=v('s_cur'),date=v('s_date')||today(),paid=document.getElementById('s_paid').checked;
+  items.forEach((it,i)=>S.sales.push({id:uid(),oid:items.length>1?oid:undefined,pid:it.pp.id,ship:it.pp.ship||'Shipment 1',ts:ts+items.length-i,unit:it.unit,qty:it.q,price:it.pr,cur,date,paid}));
+  save();render()}
  else if('addexp' in t.dataset){const a=n(v('e_amt'));if(!a){alert('Enter an amount.');return}
-  S.expenses.push({id:uid(),label:v('e_label')||'Expense',amt:a,cur:v('e_cur'),ship:v('e_ship'),date:v('e_date')||today()});save();render()}
+  S.expenses.push({id:uid(),label:v('e_label')||'Expense',amt:a,cur:v('e_cur'),ship:v('e_ship'),ts:Date.now(),date:v('e_date')||today()});save();render()}
+ else if('addrow' in t.dataset){document.getElementById('srows').insertAdjacentHTML('beforeend',saleRow())}
+ else if('delrow' in t.dataset){if(document.querySelectorAll('.srow').length>1)t.closest('.srow').remove()}
+ else if(t.dataset.sync){const a=t.dataset.sync;if(a==='in')signIn(false);else if(a==='up')signIn(true);else if(a==='out')signOut();else pushNow()}
  else if(t.dataset.export==='json')dl('batu-tcg-backup.json',JSON.stringify(S),'application/json');
- else if(t.dataset.export==='csv'){const h='date,product,unit,qty,price,currency,paid,sgd_total\n';
-  dl('batu-tcg-sales.csv',h+S.sales.map(s=>{const p=S.products.find(x=>x.id===s.pid);return [s.date,'"'+(p?p.name:'').replace(/"/g,'""')+'"',s.unit,s.qty,s.price,s.cur,s.paid,sgd(s.qty*s.price,s.cur).toFixed(2)].join(',')}).join('\n'),'text/csv')}
+ else if(t.dataset.export==='csv'){const h='date,shipment,product,unit,qty,price,currency,paid,sgd_total\n';
+  dl('batu-tcg-sales.csv',h+S.sales.map(s=>{const p=S.products.find(x=>x.id===s.pid);return [s.date,'"'+shipOf(s).replace(/"/g,'""')+'"','"'+(p?p.name:'').replace(/"/g,'""')+'"',s.unit,s.qty,s.price,s.cur,s.paid,sgd(s.qty*s.price,s.cur).toFixed(2)].join(',')}).join('\n'),'text/csv')}
 });
 const v=id=>document.getElementById(id).value;
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.k){const box=t.closest('[data-id]'),o=S[box.dataset.list].find(x=>x.id===box.dataset.id);o[t.dataset.k]='num' in t.dataset?n(t.value):t.value;save();render()}
- else if('rename' in t.dataset){const nm=t.value.trim()||'Shipment 1';S.products.forEach(p=>{if((p.ship||'Shipment 1')===t.dataset.rename)p.ship=nm});S.expenses.forEach(e=>{if(e.ship===t.dataset.rename)e.ship=nm});save();render()}
+ else if('rename' in t.dataset){const nm=t.value.trim()||'Shipment 1';S.products.forEach(p=>{if((p.ship||'Shipment 1')===t.dataset.rename)p.ship=nm});S.expenses.forEach(e=>{if(e.ship===t.dataset.rename)e.ship=nm});S.sales.forEach(s=>{if(s.ship===t.dataset.rename)s.ship=nm});if(saleShip===t.dataset.rename)saleShip=nm;save();render()}
  else if(t.dataset.set){S.settings[t.dataset.set]='str' in t.dataset?t.value:n(t.value);save();render()}
  else if(t.id==='restore'){const f=t.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.products&&d.sales&&d.settings){S=d;save();render();alert('Backup restored.')}else alert('This file is not a Batu TCG backup.')}catch(x){alert('Could not read this file.')}};r.readAsText(f)}
 });
+let sb=null,user=null,syncMsg='',pushT=null;
+try{if(SB_URL&&SB_KEY&&window.supabase)sb=supabase.createClient(SB_URL,SB_KEY)}catch(e){}
+const stamp=()=>'Synced at '+new Date().toLocaleTimeString();
+async function pushNow(){
+ if(!sb||!user)return;
+ try{const{error}=await sb.from('tracker').upsert({user_id:user.id,data:S,updated_at:new Date().toISOString()});
+  syncMsg=error?'Sync failed: '+error.message:stamp()}
+ catch(e){syncMsg='Sync failed. Check your internet connection.'}
+ if(tab==='set')render()}
+function schedulePush(){if(!sb||!user)return;clearTimeout(pushT);pushT=setTimeout(pushNow,800)}
+async function pull(first){
+ if(!sb||!user)return;
+ try{const{data,error}=await sb.from('tracker').select('data').eq('user_id',user.id).maybeSingle();
+  if(error)throw error;
+  const r=data&&data.data;
+  if(!r||!r.products){await pushNow();return}
+  const rt=r.updated||0,lt=S.updated||0;
+  if(first&&lt>0&&rt!==lt){
+   if(confirm('Your cloud account already has data. OK = use the cloud data and replace this device. Cancel = replace the cloud data with this device.')){S=r;saveLocal();syncMsg=stamp();render()}
+   else await pushNow();
+   return}
+  if(rt>lt){S=r;saveLocal();syncMsg=stamp();render()}
+  else if(lt>rt)await pushNow();
+  else{syncMsg=stamp();if(tab==='set')render()}
+ }catch(e){syncMsg='Sync failed: '+(e.message||e);if(tab==='set')render()}}
+async function authInit(){
+ if(!sb)return;
+ try{const{data}=await sb.auth.getSession();user=data.session?data.session.user:null}catch(e){}
+ if(user)await pull(false);
+ render()}
+async function signIn(isNew){
+ const email=v('c_email').trim(),pw=v('c_pw');
+ if(!email||pw.length<6){alert('Enter your email and a password of at least 6 characters.');return}
+ const{data,error}=isNew?await sb.auth.signUp({email,password:pw}):await sb.auth.signInWithPassword({email,password:pw});
+ if(error){alert(error.message);return}
+ if(!data.session){alert('Check your email and tap the confirmation link, then come back and tap Sign in.');return}
+ user=data.session.user;await pull(true);render()}
+async function signOut(){try{await sb.auth.signOut()}catch(e){}user=null;syncMsg='';render()}
+function cloudCard(){
+ if(!SB_URL||!SB_KEY)return `<div class="card"><h2>Cloud sync</h2><p class="lbl">Not set up yet. Add your Supabase URL and key at the top of the app file to link your devices.</p></div>`;
+ if(!sb)return `<div class="card"><h2>Cloud sync</h2><p class="lbl warn">Cloud sync could not load. Open the app from your own website link with an internet connection.</p></div>`;
+ if(user)return `<div class="card"><h2>Cloud sync</h2><p>Signed in as <b>${esc(user.email)}</b></p><p class="lbl">${esc(syncMsg||'Changes sync automatically.')}</p><button class="btn alt sm" data-sync="now">Sync now</button> <button class="btn alt sm" data-sync="out">Sign out</button></div>`;
+ return `<div class="card"><h2>Cloud sync</h2><p class="lbl">Sign in to share your records between your phone and laptop. New here? Tap Create account.</p><label>Email</label><input id="c_email" type="email" autocomplete="email"><label>Password</label><input id="c_pw" type="password" autocomplete="current-password"><button class="btn" data-sync="in">Sign in</button> <button class="btn alt" data-sync="up">Create account</button></div>`}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user)pull(false)});
 render();
+authInit();
 </script>
 </body>
 </html>
