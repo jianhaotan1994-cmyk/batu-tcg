@@ -95,6 +95,21 @@ const curOpts=sel=>CURS.map(c=>`<option${c===sel?' selected':''}>${c}</option>`)
 const c0=()=>(S.products[0]&&S.products[0].sellCur)||'MYR';
 const money=v=>(v<0?'-':'')+'S$'+Math.abs(v).toLocaleString('en-SG',{minimumFractionDigits:2,maximumFractionDigits:2});
 const rm=v=>'RM '+(v*rateOf('MYR')).toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2});
+const shareOf=p=>(p.share!=null&&p.share!=='')?n(p.share):S.settings.share;
+function pnl(){
+ const names=shipNames();
+ const sum=(arr,f)=>arr.reduce((a,x)=>a+f(x),0);
+ const genExp=sum(S.expenses.filter(e=>!e.ship||!names.includes(e.ship)),e=>sg(e.amt,e.cur,e.rate));
+ const totalProd=sum(S.products,pcost);
+ const inShip=nm=>S.products.filter(p=>(p.ship||'Shipment 1')===nm);
+ return S.products.map(p=>{
+  const nm=p.ship||'Shipment 1',pc=pcost(p),mates=inShip(nm),shipProd=sum(mates,pcost);
+  const own=sum(S.expenses.filter(e=>e.ship===nm),e=>sg(e.amt,e.cur,e.rate));
+  const wShip=shipProd?pc/shipProd:1/mates.length,wAll=totalProd?pc/totalProd:1/S.products.length;
+  const cost=pc+own*wShip+genExp*wAll;
+  const rev=sum(S.sales.filter(s=>s.pid===p.id&&s.paid),s=>sg(s.qty*s.price,s.cur,s.rate));
+  return{p,cost,rev,profit:rev-cost,pct:shareOf(p)}})}
+const pamt=r=>(S.settings.mode==='profit'?r.profit:r.rev)*r.pct/100;
 function calc(){
  const prodCost=S.products.reduce((a,p)=>a+pcost(p),0);
  const exp=S.expenses.reduce((a,e)=>a+sg(e.amt,e.cur,e.rate),0);
@@ -105,7 +120,8 @@ function calc(){
  const revAll=S.sales.reduce((a,s)=>a+sg(s.qty*s.price,s.cur,s.rate),0);
  const rev=S.sales.filter(s=>s.paid).reduce((a,s)=>a+sg(s.qty*s.price,s.cur,s.rate),0);
  const net=rev-cost;
- const share=S.settings.mode==='profit'?Math.max(net,0)*S.settings.share/100:rev*S.settings.share/100;
+ const pn=pnl(),orphan=rev-pn.reduce((a,r)=>a+r.rev,0),dflt=S.settings.share/100;
+ const share=S.settings.mode==='profit'?Math.max(pn.reduce((a,r)=>a+r.profit*r.pct/100,0)+orphan*dflt,0):pn.reduce((a,r)=>a+r.rev*r.pct/100,0)+orphan*dflt;
  const perPack=totalPacks?cost/totalPacks:0;
  const listAvg=totalPacks?S.products.reduce((a,p)=>a+p.boxes*p.packs*p.pricePack/rateOf(p.sellCur||'MYR'),0)/totalPacks:0;
  const avgPrice=soldPacks?revAll/soldPacks:listAvg;
@@ -170,7 +186,7 @@ function dash(){
  <div class="card"><div class="grid">
  <div class="stat"><span>Revenue received</span><b>${money(c.rev)}</b></div>
  <div class="stat"><span>Total costs</span><b>${money(c.cost)}</b></div>
- <div class="stat"><span>${esc(S.settings.partner)} share (${S.settings.share}%)</span><b>${money(c.share)}</b></div>
+ <div class="stat"><span>${esc(S.settings.partner)} share (${S.products.some(p=>p.share!=null&&p.share!=='')?'varies by product':S.settings.share+'%'})</span><b>${money(c.share)}</b></div>
  <div class="stat"><span>Your profit after share</span><b class="${c.mine>=0?'pos':'neg'}">${money(c.mine)}</b></div>
  <div class="stat"><span>Unsold stock at cost</span><b>${money(c.unsoldVal)}</b></div>
  <div class="stat"><span>Cost per pack</span><b>${money(c.perPack)}</b></div></div></div>
@@ -179,8 +195,8 @@ function dash(){
  <div class="bar"><i style="width:${pct}%"></i></div>
  <span class="lbl">${c.soldPacks.toLocaleString()} of ${c.totalPacks.toLocaleString()} packs sold (${pct.toFixed(0)}%) · ${c.left.toLocaleString()} left</span></div>`+potCard()+shipCard()}
 function stock(){
- const c=calc();
- const line=p=>{const sp=c.sold[p.id]||0,tot=p.boxes*p.packs;
+ const c=calc(),PN=pnl();
+ const line=p=>{const sp=c.sold[p.id]||0,tot=p.boxes*p.packs,r=PN.find(x=>x.p.id===p.id);
  return `<div class="line" data-id="${p.id}" data-list="products"><div class="row"><div><label>Product name</label><input data-k="name" value="${esc(p.name)}"></div>
  <div><label>Game</label><select data-k="game"><option ${p.game==='Pokémon'?'selected':''}>Pokémon</option><option ${p.game==='One Piece'?'selected':''}>One Piece</option><option ${p.game==='Other'?'selected':''}>Other</option></select></div></div>
  <div class="row3"><div><label>Boxes bought</label><input type="number" inputmode="decimal" data-k="boxes" data-num value="${p.boxes}"></div>
@@ -190,8 +206,10 @@ function stock(){
  ${(p.cur||'JPY')==='SGD'?'<div></div>':`<div><label>${p.cur||'JPY'} per S$1 when bought</label><input type="number" inputmode="decimal" step="any" data-k="rate" data-num value="${prate(p)}"></div>`}</div>
  <div class="row"><div><label>Sell price per pack (${p.sellCur||'MYR'})</label><input type="number" inputmode="decimal" step="0.01" data-k="pricePack" data-num value="${p.pricePack}"></div>
  <div><label>Sell price per box (${p.sellCur||'MYR'})</label><input type="number" inputmode="decimal" step="0.01" data-k="priceBox" data-num value="${p.priceBox}"></div></div>
- <div class="row"><div><label>Selling currency</label><select data-k="sellCur">${curOpts(p.sellCur||'MYR')}</select></div><div></div></div>
+ <div class="row"><div><label>Selling currency</label><select data-k="sellCur">${curOpts(p.sellCur||'MYR')}</select></div>
+ <div><label>Partner share % (blank = ${S.settings.share}%)</label><input type="number" inputmode="decimal" step="any" data-pshare placeholder="${S.settings.share}" value="${(p.share!=null&&p.share!=='')?p.share:''}"></div></div>
  <p class="lbl">Sold ${sp} of ${tot} packs · <b>${tot-sp} left</b> · cost ${money(pcost(p))}</p>
+ <p class="lbl">Profit so far ${money(r.profit)} · ${esc(S.settings.partner)} share (${r.pct}%): <b>${money(pamt(r))}</b></p>
  <button class="btn alt sm" data-del="products" data-id="${p.id}">Delete product</button></div>`};
  const ships=shipNames();
  const body=(sh,ps)=>`<label>Shipment name</label><input data-rename="${esc(sh)}" value="${esc(sh)}">
@@ -240,7 +258,8 @@ function set(){const s=S.settings;
  return `<div class="card"><h2>Rates and sharing</h2>
  <p class="lbl">Starting exchange rates: how many units of each currency equal S$1. They fill in new products, sales and expenses. Each product, sale and expense keeps its own rate, so changing these does not change past records.</p>
  ${['MYR','JPY','USD','CNY'].map(c=>`<label>${c} per S$1</label><input type="number" step="any" data-rate="${c}" value="${rateOf(c)}">`).join('')}
- <div class="row"><div><label>Partner name</label><input data-set="partner" data-str value="${esc(s.partner)}"></div><div><label>Partner share (%)</label><input type="number" step="0.5" data-set="share" value="${s.share}"></div></div>
+ <div class="row"><div><label>Partner name</label><input data-set="partner" data-str value="${esc(s.partner)}"></div><div><label>Default partner share (%)</label><input type="number" step="0.5" data-set="share" value="${s.share}"></div></div>
+ <p class="lbl">Each product can have its own share % in Stock. Products left blank use this default.</p>
  <label>Share is calculated on</label><select data-set="mode" data-str><option value="profit" ${s.mode==='profit'?'selected':''}>Net profit</option><option value="revenue" ${s.mode==='revenue'?'selected':''}>Revenue</option></select></div>
  ${cloudCard()}
  <div class="card"><h2>Backup and export</h2><p class="lbl">Records are saved in this browser only. Export a backup regularly, and use it to move data to another device.</p>
@@ -274,6 +293,7 @@ document.addEventListener('click',e=>{const t=e.target;
 const v=id=>document.getElementById(id).value;
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.k){const box=t.closest('[data-id]'),o=S[box.dataset.list].find(x=>x.id===box.dataset.id);o[t.dataset.k]='num' in t.dataset?n(t.value):t.value;if(t.dataset.k==='cur')o.rate=rateOf(t.value);save();render()}
+ else if('pshare' in t.dataset){const box=t.closest('[data-id]'),o=S.products.find(x=>x.id===box.dataset.id);if(t.value.trim()==='')delete o.share;else o.share=n(t.value);save();render()}
  else if('rename' in t.dataset){const nm=t.value.trim()||'Shipment 1';S.products.forEach(p=>{if((p.ship||'Shipment 1')===t.dataset.rename)p.ship=nm});S.expenses.forEach(e=>{if(e.ship===t.dataset.rename)e.ship=nm});S.sales.forEach(s=>{if(s.ship===t.dataset.rename)s.ship=nm});if(saleShip===t.dataset.rename)saleShip=nm;save();render()}
  else if(t.dataset.rate){const x=n(t.value);if(x>0)S.settings.rates[t.dataset.rate]=x;save();render()}
  else if(t.dataset.set){S.settings[t.dataset.set]='str' in t.dataset?t.value:n(t.value);save();render()}
