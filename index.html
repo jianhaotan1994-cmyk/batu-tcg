@@ -254,7 +254,9 @@ function costs(){
  <div><label>Date</label><input id="e_date" type="date" value="${today()}"></div></div>
  <label>Rate (units per S$1, use 1 for SGD)</label><input id="e_rate" type="number" inputmode="decimal" step="any" value="1">
  <button class="btn" data-addexp>Save expense</button></form></div>`+groups}
-let listShip='',xlP=null;
+let listShip='',xlP=null,plFile=null,plUrl='';
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const canShareFile=f=>{try{return !!(navigator.canShare&&navigator.canShare({files:[f]}))}catch(e){return false}};
 const CURSYM={MYR:'RM',SGD:'S$',JPY:'¥',USD:'US$',CNY:'CN¥'};
 const plOpts=()=>Object.assign({pack:true,box:true},UI.plist||{});
 const plProds=()=>S.products.filter(p=>(p.ship||'Shipment 1')===listShip);
@@ -267,7 +269,7 @@ function plist(){
  <label>Shipment</label><select id="pl_ship">${names.map(sh=>`<option value="${esc(sh)}"${sh===listShip?' selected':''}>${esc(sh)}</option>`).join('')}</select>
  <label><input type="checkbox" data-plcol="pack"${o.pack?' checked':''} style="width:auto"> Include price per pack</label>
  <label><input type="checkbox" data-plcol="box"${o.box?' checked':''} style="width:auto"> Include price per box</label>
- <button class="btn" data-plexport>Download Excel</button><p class="lbl" id="pl_msg"></p></div>
+ <button class="btn" data-plexport>Download Excel</button><p class="lbl" id="pl_msg"></p><div id="pl_act"></div></div>
  <div class="card"><h2>What goes in the list</h2>${ps.map(p=>`<div class="item"><div><b>${esc(p.name)}</b><br><span class="lbl">${esc(p.game||'')}</span></div><div style="text-align:right">${o.pack?`<span class="lbl">Pack</span> ${pr(p.pricePack,p.sellCur||'MYR')}<br>`:''}${o.box?`<span class="lbl">Box</span> ${pr(p.priceBox,p.sellCur||'MYR')}`:''}</div></div>`).join('')}
  <p class="lbl">Names and prices come from Stock. Edit them there to change the list.</p></div>`}
 function loadXL(){if(window.ExcelJS)return Promise.resolve();
@@ -301,9 +303,18 @@ async function exportList(){
    cell.alignment={vertical:'middle',horizontal:'center'}});
   for(let k=1;k<=cols.length;k++)r.getCell(k).border=border});
  const buf=await wb.xlsx.writeBuffer();
- const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
- const a=document.createElement('a');a.href=url;a.download=('Batu TCG - '+sh+' - price list').replace(/[\\\/:*?"<>|]/g,' ')+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
- msg(`Downloaded a list of ${ps.length} item${ps.length>1?'s':''}.`)}
+ const fname=('Batu TCG - '+sh+' - price list').replace(/[\\\/:*?"<>|]/g,' ')+'.xlsx',type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+ if(plUrl)URL.revokeObjectURL(plUrl);
+ const blob=new Blob([buf],{type});plUrl=URL.createObjectURL(blob);
+ try{plFile=new File([blob],fname,{type})}catch(e){plFile=null}
+ const items=`${ps.length} item${ps.length>1?'s':''}`,act=document.getElementById('pl_act');
+ const share=plFile&&canShareFile(plFile);
+ if(isIOS||share&&/Android/.test(navigator.userAgent)){
+  msg(`Your list of ${items} is ready. Tap Share to send it on WhatsApp or save it to Files.`);
+  if(act)act.innerHTML=(share?'<button class="btn" data-plshare>Share or save file</button> ':'')+`<a class="btn alt" href="${plUrl}" download="${esc(fname)}" style="display:inline-block;text-decoration:none">Open file</a>`}
+ else{const a=document.createElement('a');a.href=plUrl;a.download=fname;document.body.appendChild(a);a.click();a.remove();
+  msg(`Downloaded a list of ${items}.`);
+  if(act)act.innerHTML=`<a class="lbl" href="${plUrl}" download="${esc(fname)}">Download didn't start? Tap here.</a>`}}
  catch(e){msg('Could not make the Excel file: '+(e.message||e))}}
 function set(){const s=S.settings;
  return `<div class="card"><h2>Rates and sharing</h2>
@@ -315,8 +326,12 @@ function set(){const s=S.settings;
  ${cloudCard()}
  <div class="card"><h2>Backup and export</h2><p class="lbl">Records are saved in this browser only. Export a backup regularly, and use it to move data to another device.</p>
  <button class="btn alt" data-export="json">Download backup</button> <button class="btn alt" data-export="csv">Export sales (CSV)</button>
- <label>Restore from backup</label><input type="file" accept=".json" id="restore"></div>`}
-function dl(name,text,type){const a=document.createElement('a');a.href='data:'+type+';charset=utf-8,'+encodeURIComponent(text);a.download=name;document.body.appendChild(a);a.click();a.remove()}
+ <label>Restore from backup</label><input type="file" accept=".json,application/json,text/plain" id="restore"></div>`}
+function dl(name,text,type){const blob=new Blob([text],{type:type+';charset=utf-8'});
+ const link=()=>{const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)};
+ if(isIOS){let f=null;try{f=new File([blob],name,{type})}catch(e){}
+  if(f&&canShareFile(f)){navigator.share({files:[f],title:name}).catch(e=>{if(e&&e.name!=='AbortError')link()});return}}
+ link()}
 document.addEventListener('click',e=>{const t=e.target;
  const tg=t.closest?t.closest('[data-toggle]'):null;
  if(tg){const k=tg.dataset.toggle;UI[k]=!isOpen(k,+tg.dataset.i);try{localStorage.setItem(UIKEY,JSON.stringify(UI))}catch(x){}render();return}
@@ -337,6 +352,7 @@ document.addEventListener('click',e=>{const t=e.target;
  else if('addrow' in t.dataset){document.getElementById('srows').insertAdjacentHTML('beforeend',saleRow())}
  else if('delrow' in t.dataset){if(document.querySelectorAll('.srow').length>1)t.closest('.srow').remove()}
  else if('plexport' in t.dataset)exportList();
+ else if('plshare' in t.dataset){if(plFile)navigator.share({files:[plFile],title:plFile.name}).catch(()=>{})}
  else if(t.dataset.sync){const a=t.dataset.sync;if(a==='in')signIn(false);else if(a==='up')signIn(true);else if(a==='out')signOut();else pushNow()}
  else if(t.dataset.export==='json')dl('batu-tcg-backup.json',JSON.stringify(S),'application/json');
  else if(t.dataset.export==='csv'){const h='date,shipment,product,unit,qty,price,currency,rate_per_sgd,paid,sgd_total\n';
