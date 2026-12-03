@@ -65,7 +65,7 @@ input,select{width:100%;font:16px Figtree,sans-serif;padding:10px;border:1px sol
 // Paste your Supabase Project URL and anon public key between the quotes:
 const SB_URL='',SB_KEY='';
 const KEY='batu-tcg-v1';
-const TABS=[['dash','Dashboard'],['stock','Stock'],['sales','Sales'],['costs','Costs'],['set','Settings']];
+const TABS=[['dash','Dashboard'],['stock','Stock'],['sales','Sales'],['costs','Costs'],['plist','Partner list'],['set','Settings']];
 const uid=()=>Math.random().toString(36).slice(2,9);
 const today=()=>new Date().toISOString().slice(0,10);
 const CURS=['SGD','MYR','JPY','USD','CNY'];
@@ -129,7 +129,7 @@ function calc(){
  return{prodCost,exp,cost,totalPacks,sold,soldPacks,revAll,rev,net,share,mine:net-share,perPack,avgPrice,bePacks,left:totalPacks-soldPacks,unsoldVal:(totalPacks-soldPacks)*perPack}}
 function render(){
  document.getElementById('nav').innerHTML=TABS.map(([k,l])=>`<button class="${k===tab?'on':''}" data-tab="${k}">${l}</button>`).join('');
- document.getElementById('app').innerHTML=({dash,stock,sales,costs,set})[tab]();
+ document.getElementById('app').innerHTML=({dash,stock,sales,costs,plist,set})[tab]();
 }
 const shipNames=()=>[...new Set(S.products.map(p=>p.ship||'Shipment 1'))];
 const shipOf=s=>{const p=S.products.find(x=>x.id===s.pid);return p?(p.ship||'Shipment 1'):(s.ship||'Deleted products')};
@@ -254,6 +254,57 @@ function costs(){
  <div><label>Date</label><input id="e_date" type="date" value="${today()}"></div></div>
  <label>Rate (units per S$1, use 1 for SGD)</label><input id="e_rate" type="number" inputmode="decimal" step="any" value="1">
  <button class="btn" data-addexp>Save expense</button></form></div>`+groups}
+let listShip='',xlP=null;
+const CURSYM={MYR:'RM',SGD:'S$',JPY:'¥',USD:'US$',CNY:'CN¥'};
+const plOpts=()=>Object.assign({pack:true,box:true},UI.plist||{});
+const plProds=()=>S.products.filter(p=>(p.ship||'Shipment 1')===listShip);
+function plist(){
+ const names=shipNames();if(!names.length)return '<div class="card">Add a product in Stock first.</div>';
+ if(!names.includes(listShip))listShip=names[0];
+ const o=plOpts(),ps=plProds();
+ const pr=(v,c)=>v>0?`${CURSYM[c]||c} ${(+v).toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2})}`:'<span class="lbl">no price</span>';
+ return `<div class="card"><h2>Partner price list</h2><p class="lbl">Pick a shipment and download an Excel list to send ${esc(S.settings.partner)}. The left column is left empty and tall so you can paste a photo of each item.</p>
+ <label>Shipment</label><select id="pl_ship">${names.map(sh=>`<option value="${esc(sh)}"${sh===listShip?' selected':''}>${esc(sh)}</option>`).join('')}</select>
+ <label><input type="checkbox" data-plcol="pack"${o.pack?' checked':''} style="width:auto"> Include price per pack</label>
+ <label><input type="checkbox" data-plcol="box"${o.box?' checked':''} style="width:auto"> Include price per box</label>
+ <button class="btn" data-plexport>Download Excel</button><p class="lbl" id="pl_msg"></p></div>
+ <div class="card"><h2>What goes in the list</h2>${ps.map(p=>`<div class="item"><div><b>${esc(p.name)}</b><br><span class="lbl">${esc(p.game||'')}</span></div><div style="text-align:right">${o.pack?`<span class="lbl">Pack</span> ${pr(p.pricePack,p.sellCur||'MYR')}<br>`:''}${o.box?`<span class="lbl">Box</span> ${pr(p.priceBox,p.sellCur||'MYR')}`:''}</div></div>`).join('')}
+ <p class="lbl">Names and prices come from Stock. Edit them there to change the list.</p></div>`}
+function loadXL(){if(window.ExcelJS)return Promise.resolve();
+ return xlP=xlP||new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';sc.onload=ok;sc.onerror=()=>{xlP=null;sc.remove();no(new Error('load'))};document.head.appendChild(sc)})}
+async function exportList(){
+ const msg=t=>{const m=document.getElementById('pl_msg');if(m)m.textContent=t};
+ const sh=listShip,ps=plProds(),o=plOpts();if(!ps.length)return;
+ msg('Preparing your Excel file…');
+ try{await loadXL()}catch(e){msg('Could not load the Excel tool. Check your internet connection and try again.');return}
+ try{
+ const wb=new ExcelJS.Workbook();wb.creator='Batu TCG';wb.created=new Date();
+ const cols=[{h:'Photo',w:22},{h:'Item',w:42}];
+ if(o.pack)cols.push({h:'Price per pack',w:17,k:'pricePack'});
+ if(o.box)cols.push({h:'Price per box',w:17,k:'priceBox'});
+ const ws=wb.addWorksheet(sh.replace(/[\\\/\?\*\[\]:]/g,' ').slice(0,31).trim()||'Price list',{views:[{state:'frozen',ySplit:3}],
+  pageSetup:{paperSize:9,orientation:'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'3:3',margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}}});
+ ws.columns=cols.map(c=>({width:c.w}));
+ const last=String.fromCharCode(64+cols.length);
+ ws.mergeCells(`A1:${last}1`);ws.mergeCells(`A2:${last}2`);
+ ws.getCell('A1').value='Batu TCG · '+sh;ws.getCell('A1').font={bold:true,size:16};
+ ws.getCell('A2').value='Price list · '+new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});ws.getCell('A2').font={size:11,color:{argb:'FF5D6682'}};
+ ws.getRow(1).height=26;ws.getRow(2).height=18;
+ const thin={style:'thin',color:{argb:'FFB8C0D4'}},border={top:thin,left:thin,bottom:thin,right:thin};
+ const hr=ws.getRow(3);hr.values=cols.map(c=>c.h);hr.height=22;
+ hr.eachCell(c=>{c.font={bold:true,color:{argb:'FFFFFFFF'}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF141B34'}};c.alignment={vertical:'middle',horizontal:'center'};c.border=border});
+ ps.forEach((p,i)=>{const r=ws.getRow(4+i),cur=p.sellCur||'MYR',fmt=`"${CURSYM[cur]||cur} "#,##0.00`;
+  r.height=120;
+  r.getCell(2).value=p.name||'';r.getCell(2).font={bold:true,size:13};r.getCell(2).alignment={vertical:'middle',wrapText:true,indent:1};
+  cols.slice(2).forEach((c,j)=>{const cell=r.getCell(3+j),val=n(p[c.k]);
+   if(val>0){cell.value=val;cell.numFmt=fmt;cell.font={size:13}}else{cell.value='—';cell.font={color:{argb:'FF9AA4C4'}}}
+   cell.alignment={vertical:'middle',horizontal:'center'}});
+  for(let k=1;k<=cols.length;k++)r.getCell(k).border=border});
+ const buf=await wb.xlsx.writeBuffer();
+ const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+ const a=document.createElement('a');a.href=url;a.download=('Batu TCG - '+sh+' - price list').replace(/[\\\/:*?"<>|]/g,' ')+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+ msg(`Downloaded a list of ${ps.length} item${ps.length>1?'s':''}.`)}
+ catch(e){msg('Could not make the Excel file: '+(e.message||e))}}
 function set(){const s=S.settings;
  return `<div class="card"><h2>Rates and sharing</h2>
  <p class="lbl">Starting exchange rates: how many units of each currency equal S$1. They fill in new products, sales and expenses. Each product, sale and expense keeps its own rate, so changing these does not change past records.</p>
@@ -285,6 +336,7 @@ document.addEventListener('click',e=>{const t=e.target;
   S.expenses.push({id:uid(),label:v('e_label')||'Expense',amt:a,cur:v('e_cur'),rate:n(v('e_rate'))||rateOf(v('e_cur')),ship:v('e_ship'),ts:Date.now(),date:v('e_date')||today()});save();render()}
  else if('addrow' in t.dataset){document.getElementById('srows').insertAdjacentHTML('beforeend',saleRow())}
  else if('delrow' in t.dataset){if(document.querySelectorAll('.srow').length>1)t.closest('.srow').remove()}
+ else if('plexport' in t.dataset)exportList();
  else if(t.dataset.sync){const a=t.dataset.sync;if(a==='in')signIn(false);else if(a==='up')signIn(true);else if(a==='out')signOut();else pushNow()}
  else if(t.dataset.export==='json')dl('batu-tcg-backup.json',JSON.stringify(S),'application/json');
  else if(t.dataset.export==='csv'){const h='date,shipment,product,unit,qty,price,currency,rate_per_sgd,paid,sgd_total\n';
@@ -301,6 +353,8 @@ document.addEventListener('change',e=>{const t=e.target;
  else if(t.classList&&(t.classList.contains('sp_pid')||t.classList.contains('sp_unit'))){const row=t.closest('.srow'),p=S.products.find(x=>x.id===row.querySelector('.sp_pid').value);
   if(p){const pr=row.querySelector('.sp_unit').value==='box'?p.priceBox:p.pricePack;row.querySelector('.sp_price').value=pr>0?pr:'';
    if(row===document.querySelectorAll('.srow')[0]){const c=p.sellCur||'MYR';document.getElementById('s_cur').value=c;document.getElementById('s_rate').value=rateOf(c)}}}
+ else if(t.id==='pl_ship'){listShip=t.value;render()}
+ else if(t.dataset.plcol){UI.plist=Object.assign(plOpts(),{[t.dataset.plcol]:t.checked});try{localStorage.setItem(UIKEY,JSON.stringify(UI))}catch(x){}render()}
  else if(t.id==='restore'){const f=t.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.products&&d.sales&&d.settings){S=migrate(d);save();render();alert('Backup restored.')}else alert('This file is not a Batu TCG backup.')}catch(x){alert('Could not read this file.')}};r.readAsText(f)}
 });
 let sb=null,user=null,syncMsg='',pushT=null;
